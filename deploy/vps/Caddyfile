@@ -1,0 +1,17 @@
+{$DOMINIO} {
+	encode zstd gzip
+	# Subidas grandes (hasta 4 GB) y descargas largas.
+	request_body {
+		max_size 4GB
+	}
+	reverse_proxy tiksave:8173 {
+		transport http {
+			read_timeout 30m
+			write_timeout 30m
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

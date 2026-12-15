@@ -1,0 +1,37 @@
+# TikSave en tu VPS con HTTPS automatico (Let's Encrypt via Caddy).
+#   1) cp .env.example .env  y edita DOMINIO, TIKSAVE_PASSWORD (y TIKSAVE_TOKEN si usaras Claude/MCP)
+#   2) docker compose up -d --build
+services:
+  tiksave:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TIKSAVE_HOSTS: ${DOMINIO}
+      TIKSAVE_TRUSTED_PROXIES: "*"   # solo Caddy llega a este contenedor (no se publica ningun puerto)
+    volumes:
+      - tiksave-data:/data
+    expose:
+      - "8173"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [tiksave]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMINIO: ${DOMINIO}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  tiksave-data:
+  caddy-data:
+  caddy-config:
