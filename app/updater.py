@@ -95,8 +95,25 @@ def auto_update_enabled(home: Path) -> bool:
         return True
 
 
+def summary(result: dict | None, current: str | None = None) -> str:
+    """Una línea en español para la consola (run-windows.ps1, Docker)."""
+    if result is None:
+        return f"yt-dlp {current or '?'}: revisado hace poco (se revisa una vez al día)."
+    if not result.get("ok"):
+        last = (result.get("output") or "").splitlines()[-1:] or [""]
+        return (f"No se pudo actualizar yt-dlp (¿sin Internet?); se usa la versión {result.get('before') or '?'}. "
+                f"{last[0][:160]}").strip()
+    if result.get("changed"):
+        return f"yt-dlp actualizado: {result.get('before') or '?'} -> {result.get('after') or '?'}."
+    return f"yt-dlp {result.get('after') or '?'} ya está al día."
+
+
 if __name__ == "__main__":
     from app.config import app_home
 
-    res = maybe_update(app_home(), force="--force" in sys.argv) or {"ok": True, "output": "Revisado hace poco."}
-    print(("yt-dlp " + (res.get("after") or "") + " - " if res.get("after") else "") + res.get("output", ""))
+    home = app_home()
+    force, enabled = "--force" in sys.argv, auto_update_enabled(home)
+    if not enabled and not force:
+        print(f"yt-dlp {installed_version() or '?'}: actualización automática desactivada en Ajustes.")
+    else:
+        print(summary(maybe_update(home, enabled=enabled, force=force), installed_version()))
