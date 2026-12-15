@@ -1,0 +1,201 @@
+name: Instalador Windows
+
+# Construye TikSave-Setup-<version>.exe (Inno Setup + Python embebible + FFmpeg) y lo prueba en Windows:
+# instalacion silenciosa por usuario, servidor + /api/health, actualizador de yt-dlp, una descarga real,
+# reinstalacion con TikSave abierto y desinstalacion (que debe conservar descargas y ajustes).
+# - Manual: pestaña Actions -> "Instalador Windows" -> Run workflow.
+# - Etiqueta vX.Y.Z (debe coincidir con __version__ de app/__init__.py): ademas publica una Release con el .exe.
+# - Ramas claude/**: cuando cambian app/, installer/ o requirements.txt (artefacto "TikSave-Setup").
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - "claude/**"
+    # GitHub no aplica este filtro a las etiquetas: una etiqueta v* siempre construye.
+    paths:
+      - "app/**"
+      - "installer/**"
+      - "requirements.txt"
+      - ".github/workflows/windows-installer.yml"
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TIKSAVE_PORT: "8173"
+  TIKSAVE_APPID: "{EC67FC93-10C0-4909-83C0-7448F85D6FEA}" # AppId de installer/TikSave.iss
+
+jobs:
+  build:
+    name: TikSave-Setup
+    runs-on: windows-latest
+    timeout-minutes: 75
+    permissions:
+      contents: write # para crear la Release al subir una etiqueta
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inno Setup
+        shell: powershell
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (Test-Path $iscc) {
+            Write-Host "Inno Setup ya esta instalado: $iscc"
+          } else {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "No se pudo instalar Inno Setup con choco." }
+          }
+
+      - name: Construir instalador
+        shell: powershell # Windows PowerShell 5.1, el mismo que tienen los usuarios
+        run: .\installer\build-windows.ps1
+
+      # Se sube antes de las pruebas para poder descargarlo y revisarlo aunque alguna falle.
+      - name: Subir artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: TikSave-Setup
+          path: installer/dist/*.exe
+          if-no-files-found: error
+          compression-level: 0 # el .exe ya viene comprimido
+
+      - name: "Prueba: instalar sin administrador (silencioso, por usuario)"
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          $setup = Get-ChildItem installer\dist\TikSave-Setup-*.exe | Select-Object -First 1
+          # El manifiesto de Setup debe pedir "asInvoker" (sin aviso de UAC). Esta al principio del .exe.
+          $fs = [IO.File]::OpenRead($setup.FullName); $buf = New-Object byte[] (8MB); $n = $fs.Read($buf, 0, $buf.Length); $fs.Close()
+          $level = [regex]::Match([Text.Encoding]::ASCII.GetString($buf, 0, $n), 'requestedExecutionLevel\s+level="([^"]+)"').Groups[1].Value
+          Write-Host "Manifiesto del instalador: requestedExecutionLevel=$level"
+          if ($level -and $level -ne "asInvoker") { throw "El instalador pide permisos elevados ($level)." }
+          $log = Join-Path $env:RUNNER_TEMP "tiksave-install.log"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/LOG=$log" -Wait -PassThru
+          Get-Content $log | Select-String -Pattern "install mode|Privileges|Dest filename: .*pythonw" | ForEach-Object { $_.Line }
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "El instalador termino con codigo $($p.ExitCode)." }
+          $root = Join-Path $env:LOCALAPPDATA "Programs\TikSave"
+          foreach ($f in @("python\pythonw.exe", "python\python.exe", "bin\ffmpeg.exe", "bin\ffprobe.exe", "app\__init__.py", "app\static\tiksave.ico", "TikSave-consola.cmd", "unins000.exe")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $root $f))) { throw "Falta $root\$f" }
+          }
+          $key = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$($env:TIKSAVE_APPID)_is1"
+          if (-not (Test-Path -LiteralPath "HKCU:\$key")) { throw "No hay entrada de desinstalacion en HKCU (instalacion por usuario)." }
+          if (Test-Path -LiteralPath "HKLM:\$key") { throw "Se registro en HKLM: el instalador uso modo administrador." }
+          foreach ($lnk in @((Join-Path ([Environment]::GetFolderPath("Programs")) "TikSave.lnk"), (Join-Path ([Environment]::GetFolderPath("Desktop")) "TikSave.lnk"))) {
+            if (-not (Test-Path -LiteralPath $lnk)) { throw "Falta el acceso directo $lnk" }
+            $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+            Write-Host "$lnk -> $($s.TargetPath) $($s.Arguments) (en $($s.WorkingDirectory))"
+          }
+          Write-Host "OK: instalado por usuario en $root"
+
+      - name: "Prueba: servidor y /api/health"
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          $root = Join-Path $env:LOCALAPPDATA "Programs\TikSave"
+          $py = Join-Path $root "python\python.exe"
+          # PATH minimo (como un Windows recien instalado): FFmpeg y Deno deben salir de la carpeta de TikSave.
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\Wbem;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          $which = & $py -c "import app, shutil; print(shutil.which('ffmpeg'))"
+          Write-Host "ffmpeg para TikSave: $which"
+          if (-not "$which".StartsWith((Join-Path $root "bin"), [StringComparison]::OrdinalIgnoreCase)) { throw "TikSave no usa bin\ffmpeg.exe." }
+          $out = Join-Path $env:RUNNER_TEMP "tiksave-server.out.log"
+          $err = Join-Path $env:RUNNER_TEMP "tiksave-server.err.log"
+          # cmd /c hace la redireccion: asi el servidor no hereda la salida del paso (el paso terminaria colgado).
+          $cmdline = '/c ""' + $py + '" -u -m app.main --no-browser > "' + $out + '" 2> "' + $err + '""'
+          $server = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList $cmdline -WorkingDirectory $root -WindowStyle Hidden -PassThru
+          $health = $null
+          for ($i = 0; $i -lt 60 -and -not $health; $i++) {
+            Start-Sleep -Seconds 1
+            if ($server.HasExited) { break }
+            try { $health = Invoke-RestMethod -Uri "http://127.0.0.1:$($env:TIKSAVE_PORT)/api/health" -TimeoutSec 3 -UseBasicParsing } catch { }
+          }
+          if (-not $health) { Get-Content $out, $err -ErrorAction SilentlyContinue; throw "TikSave no respondio en /api/health en 60 s." }
+          $health | ConvertTo-Json -Depth 6
+          $caps = $health.capabilities
+          if ($caps.ffmpeg -ne $true) { throw "capabilities.ffmpeg no es true" }
+          if ($caps.js_runtime -ne $true) { throw "capabilities.js_runtime no es true (Deno)" }
+          if ($caps.curl_cffi -ne $true) { throw "capabilities.curl_cffi no es true" }
+          Write-Host "OK: TikSave $($health.version) responde; FFmpeg, Deno y curl_cffi disponibles."
+
+      - name: "Prueba: actualizador de yt-dlp e imports"
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          $py = Join-Path $env:LOCALAPPDATA "Programs\TikSave\python\python.exe"
+          & $py -m app.updater --force
+          if ($LASTEXITCODE -ne 0) { throw "app.updater termino con codigo $LASTEXITCODE" }
+          & $py -c "import yt_dlp, curl_cffi, webview, deno; print('ok', yt_dlp.version.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw "Los modulos no cargan despues de actualizar yt-dlp." }
+
+      - name: "Prueba: descarga real (depende de un sitio externo)"
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          $base = "http://127.0.0.1:$($env:TIKSAVE_PORT)"
+          $body = @{ url = "https://www.w3schools.com/html/mov_bbb.mp4"; mode = "video" } | ConvertTo-Json
+          $job = Invoke-RestMethod -Method Post -Uri "$base/api/download" -ContentType "application/json" -Headers @{ Origin = $base } -Body $body -UseBasicParsing
+          for ($i = 0; $i -lt 90 -and $job.status -notin @("done", "error", "cancelled"); $i++) {
+            Start-Sleep -Seconds 2
+            $job = Invoke-RestMethod -Uri "$base/api/jobs/$($job.id)" -UseBasicParsing
+          }
+          $job | ConvertTo-Json -Depth 6
+          if ($job.status -ne "done") { throw "La descarga termino en estado '$($job.status)': $($job.error)" }
+          Write-Host "OK: descargado $($job.files -join ', ')"
+
+      - name: "Prueba: reinstalar con TikSave abierto y desinstalar"
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          $root = Join-Path $env:LOCALAPPDATA "Programs\TikSave"
+          $setup = Get-ChildItem installer\dist\TikSave-Setup-*.exe | Select-Object -First 1
+          $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$root\*" })
+          Write-Host "Procesos de TikSave abiertos antes de reinstalar: $($running.Count)"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "La reinstalacion termino con codigo $($p.ExitCode)." }
+          if (-not (Test-Path -LiteralPath (Join-Path $root "python\pythonw.exe"))) { throw "La reinstalacion dejo TikSave incompleto." }
+          & (Join-Path $root "python\python.exe") -c "import app.main, yt_dlp; print('ok tras reinstalar')"
+          if ($LASTEXITCODE -ne 0) { throw "TikSave no carga despues de reinstalar." }
+
+          $after = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$root\*" })
+          if ($after.Count -ne 0) { throw "El instalador no cerro TikSave: $($after.Name -join ', ')" }
+          $appHome = Join-Path $env:USERPROFILE ".tiksave"
+          $downloads = Join-Path $env:USERPROFILE "Downloads\TikSave"
+          $hadDownloads = Test-Path -LiteralPath $downloads
+          $u = Start-Process -FilePath (Join-Path $root "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "El desinstalador termino con codigo $($u.ExitCode)." }
+          for ($i = 0; $i -lt 60 -and (Test-Path -LiteralPath (Join-Path $root "python")); $i++) { Start-Sleep -Seconds 1 }
+          foreach ($d in @("python", "app", "bin")) {
+            if (Test-Path -LiteralPath (Join-Path $root $d)) { throw "El desinstalador dejo $root\$d" }
+          }
+          if (Test-Path -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$($env:TIKSAVE_APPID)_is1") { throw "Quedo la entrada de desinstalacion." }
+          if (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath("Programs")) "TikSave.lnk")) { throw "Quedo el acceso directo del menu Inicio." }
+          if (-not (Test-Path -LiteralPath $appHome)) { throw "El desinstalador borro $appHome (ajustes e historial)." }
+          if ($hadDownloads -and -not (Test-Path -LiteralPath $downloads)) { throw "El desinstalador borro $downloads." }
+          Write-Host "OK: reinstalacion y desinstalacion correctas; se conservan $appHome y las descargas."
+
+      - name: Registros de TikSave
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          foreach ($f in @("tiksave-server.out.log", "tiksave-server.err.log")) {
+            $path = Join-Path $env:RUNNER_TEMP $f
+            if (Test-Path $path) { Write-Host "----- $f"; Get-Content $path -Tail 80 }
+          }
+          $log = Join-Path $env:USERPROFILE ".tiksave\logs\tiksave.log"
+          if (Test-Path $log) { Write-Host "----- tiksave.log"; Get-Content $log -Tail 80 }
+          Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "*\Programs\TikSave\*" } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          exit 0
+
+      - name: Publicar Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installer/dist/*.exe
+          fail_on_unmatched_files: true
+          generate_release_notes: true

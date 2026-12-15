@@ -10,10 +10,34 @@ Herramienta local para **guardar contenido de internet** sin anuncios ni servido
 - **Cola con progreso**, cancelar, reintentar e historial que sobrevive al cerrar la app.
 - **Extensión para Firefox/Chrome:** botón flotante *Guardar* sobre cualquier video que estés viendo, detector de videos/streams de la pestaña, y captura de páginas y chats con tu sesión.
 - **Recorte** de videos (slider) al descargar o sobre lo ya guardado; metadatos y portada incrustados en el MP3.
+- **Opciones de descarga:** calidad (hasta 4K o 360p para ahorrar), MP3 de 128 a 320 kbps, quitar patrocinios de YouTube
+  (SponsorBlock), cuántas descargas a la vez, límite de velocidad y cómo se nombran los archivos.
+- **Diagnóstico** (Ajustes): revisa Internet, yt-dlp, FFmpeg, Deno, tu sesión y la carpeta, prueba YouTube de verdad y
+  te dice cómo arreglar lo que falle; «Copiar informe» para pedir ayuda. yt-dlp se actualiza solo una vez al día.
 
 Todo corre en `127.0.0.1`. Los archivos se guardan en `Descargas/TikSave` (descargas) y `Descargas/TikSave/Sitios` (capturas).
 
-## Instalar y usar (Windows)
+## Instalador para Windows (recomendado)
+
+Baja `TikSave-Setup-X.Y.Z.exe` de la página de [Releases](https://github.com/viccentebb-eng/TikSave/releases),
+ábrelo y pulsa **Siguiente**: no pide permisos de administrador, no necesita Python y ya trae FFmpeg y Deno. Crea el
+acceso directo **TikSave** en el menú Inicio (y, si quieres, en el escritorio). Para actualizar, instala el Setup
+nuevo encima. Guía paso a paso, desinstalación y cómo se construye el instalador (`installer/build-windows.ps1` +
+Inno Setup, o el flujo *Instalador Windows* de GitHub Actions): [docs/INSTALAR-WINDOWS.md](docs/INSTALAR-WINDOWS.md).
+
+## Edición VPS (tu propio servidor)
+
+TikSave también corre en un VPS con Docker, HTTPS automático (Caddy) y contraseña: lo abres desde cualquier navegador,
+también el del celular, y bajas los archivos a tu equipo con «Descargar». Instalación en 10 minutos:
+[docs/VPS.md](docs/VPS.md).
+
+```bash
+git clone https://github.com/viccentebb-eng/TikSave.git && cd TikSave/deploy/vps
+cp .env.example .env && nano .env      # DOMINIO y TIKSAVE_PASSWORD
+sudo docker compose up -d --build
+```
+
+## Instalar y usar desde el código (Windows)
 
 ```powershell
 git clone https://github.com/viccentebb-eng/TikSave.git
@@ -86,6 +110,8 @@ lectura directa de cookies del navegador puede fallar por el cifrado, por eso la
 
 `TIKSAVE_PORT` (8173) · `TIKSAVE_DOWNLOAD_DIR` · `TIKSAVE_HOME` (ajustes e historial, por defecto `~/.tiksave`) ·
 `TIKSAVE_BROWSER` (ruta a un navegador Chromium para las capturas) · `TIKSAVE_ALLOW_PRIVATE=1` (permitir capturar direcciones locales).
+Edición VPS: `TIKSAVE_MODE=server` · `TIKSAVE_PASSWORD` · `TIKSAVE_TOKEN` · `TIKSAVE_HOSTS` (ver [docs/VPS.md](docs/VPS.md)).
+MCP contra un VPS: `TIKSAVE_URL` y `TIKSAVE_TOKEN`.
 
 ## Desarrollo
 
@@ -104,6 +130,10 @@ pytest
   tu navegador (Ajustes → *Usar mis cookies*, ideal con Firefox) o recibiéndolas de la extensión por 127.0.0.1 solo para ese
   trabajo. Viajan únicamente a tu propia computadora, se escriben en un archivo temporal privado que se borra al terminar y nunca
   van al historial ni a los ajustes. Se desactivan en el popup de la extensión o dejando el ajuste en *No usar cookies*.
+- **Sesión por archivo (`cookies.txt`):** en Ajustes puedes subir un `cookies.txt` exportado de tu navegador. Se guarda
+  solo en tu carpeta de datos (permisos privados), se usa únicamente para el sitio que descargas y lo quitas con un clic.
+  Es la solución cuando YouTube pide «confirma que no eres un bot» (pasa sobre todo en un VPS).
+- En la edición VPS todo exige contraseña o token, y las páginas HTML guardadas se abren aisladas (sin scripts).
 - Úsalo únicamente con contenido que tengas derecho a guardar.
 
 ## Licencia
