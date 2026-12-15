@@ -95,6 +95,10 @@ class SettingsUpdate(BaseModel):
     auto_update_ytdlp: bool | None = None
 
 
+class LoginRequest(BaseModel):
+    password: str = Field(max_length=300)
+
+
 class PathsRequest(BaseModel):
     paths: list[str] = Field(default_factory=list, max_length=200)
 

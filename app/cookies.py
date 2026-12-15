@@ -91,8 +91,14 @@ def auto_browser(ttl: float = 300.0) -> str | None:
     return found
 
 
-def jar_for_setting(setting: str, url: str | None = None) -> YoutubeDLCookieJar | None:
+def jar_for_setting(setting: str, url: str | None = None, extra_file: Path | None = None) -> YoutubeDLCookieJar | None:
     """Cookies segun el ajuste. 'auto' nunca falla: si no hay sesion disponible devuelve None."""
+    if url and extra_file is not None and file_jar(extra_file) is not None:
+        jar = session_jar(setting if setting == "auto" else "", url, extra_file=extra_file)[0]
+        if jar is not None:
+            return jar
+    if not setting:
+        return None
     if setting == "auto":
         if url:
             return session_jar("auto", url)[0]
@@ -136,18 +142,80 @@ def jar_subset(jar: http.cookiejar.CookieJar, domains: set[str]) -> YoutubeDLCoo
     return out
 
 
-def session_jar(setting: str, *urls: str | None) -> tuple[YoutubeDLCookieJar | None, str | None, str | None]:
-    """Cookies del navegador para estas URLs -> (jar, navegador, aviso). Nunca lanza error.
+_file_cache: dict[str, tuple[float, YoutubeDLCookieJar]] = {}
 
-    "auto": revisa todos los navegadores y usa el que tenga mas cookies de ese sitio (sin cookies -> se baja sin
-    sesion). Navegador concreto: si no se puede leer, se baja sin sesion y se devuelve un aviso."""
+
+def file_jar(path: Path | None) -> YoutubeDLCookieJar | None:
+    """cookies.txt (formato Netscape) que el usuario subio en Ajustes. None si no hay o no se puede leer."""
+    if not path or not path.is_file():
+        return None
+    mtime = path.stat().st_mtime
+    cached = _file_cache.get(str(path))
+    if cached and cached[0] == mtime:
+        return cached[1]
+    jar = YoutubeDLCookieJar(str(path))
+    try:
+        jar.load(ignore_discard=True, ignore_expires=True)
+    except (OSError, http.cookiejar.LoadError):
+        return None
+    _file_cache[str(path)] = (mtime, jar)
+    return jar
+
+
+def file_summary(path: Path) -> dict:
+    jar = file_jar(path)
+    if jar is None:
+        return {"present": False, "count": 0, "domains": []}
+    domains = sorted({base_domain(c.domain) for c in jar})
+    return {"present": True, "count": len(jar), "domains": domains[:30], "updated": path.stat().st_mtime}
+
+
+def save_cookie_upload(data: bytes, path: Path) -> dict:
+    """Valida y guarda un cookies.txt subido (0600). Lanza ValueError si no es un archivo de cookies."""
+    if len(data) > 3_000_000:
+        raise ValueError("El archivo es demasiado grande para ser un cookies.txt.")
+    text = data.decode("utf-8", errors="replace")
+    rows = [ln for ln in text.splitlines() if ln.strip() and (not ln.startswith("#") or ln.startswith("#HttpOnly_"))]
+    if not rows or not all(len(ln.split("\t")) == 7 for ln in rows[:50]):
+        raise ValueError("No parece un cookies.txt (formato Netscape). Expórtalo con una extensión como "
+                         "«Get cookies.txt LOCALLY» y súbelo tal cual.")
+    if not text.startswith("# "):
+        text = "# Netscape HTTP Cookie File\n" + text
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(path)
+    _file_cache.pop(str(path), None)
+    summary = file_summary(path)
+    if not summary["count"]:
+        path.unlink(missing_ok=True)
+        raise ValueError("El archivo no tiene cookies válidas.")
+    return summary
+
+
+def session_jar(setting: str, *urls: str | None,
+                extra_file: Path | None = None) -> tuple[YoutubeDLCookieJar | None, str | None, str | None]:
+    """Cookies para estas URLs -> (jar, origen, aviso). Nunca lanza error.
+
+    Fuentes: el cookies.txt subido en Ajustes (si hay) y los navegadores. "auto" revisa todos los navegadores y usa
+    la fuente con mas cookies de ese sitio (sin cookies -> se baja sin sesion). Navegador concreto: si no se puede
+    leer, se baja sin sesion y se devuelve un aviso."""
     setting = (setting or "").strip().lower()
-    if not setting:
-        return None, None, None
     domains = domains_for(*urls)
-    names = AUTO_ORDER if setting == "auto" else (setting,)
     best: tuple[YoutubeDLCookieJar | None, str | None] = (None, None)
     best_count, warning = 0, None
+    uploaded = file_jar(extra_file)
+    if uploaded is not None:
+        sub = jar_subset(uploaded, domains)
+        if len(sub):
+            best, best_count = (sub, "archivo"), len(sub)
+    if not setting:
+        return best[0], best[1], None
+    names = AUTO_ORDER if setting == "auto" else (setting,)
     for name in names:
         try:
             jar = browser_jar(name, ttl=300.0)

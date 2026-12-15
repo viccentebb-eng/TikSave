@@ -29,7 +29,7 @@
     </defs>
   </svg>
 
-  <div id="offline" class="banner hidden">TikSave no responde. Revisa que la ventana negra de TikSave siga abierta.</div>
+  <div id="offline" class="banner hidden">TikSave no responde. Si usas la versión de escritorio, vuelve a abrir TikSave; en el servidor, revisa que el contenedor esté encendido.</div>
 
   <header class="top">
     <div class="top-inner">
@@ -40,7 +40,7 @@
         <button class="tab" role="tab" data-tab="library" aria-selected="false"><svg class="ic"><use href="#i-library"/></svg><span>Biblioteca</span></button>
         <button class="tab" role="tab" data-tab="settings" aria-selected="false"><svg class="ic"><use href="#i-gear"/></svg><span>Ajustes</span></button>
       </nav>
-      <button id="theme" class="btn ghost small theme-btn" type="button" title="Cambiar tema">Tema: auto</button>
+      <button id="theme" class="btn ghost small theme-btn" type="button" title="Cambiar tema" aria-label="Cambiar tema (claro, oscuro o automático)">Tema: auto</button>
     </div>
   </header>
 
@@ -198,13 +198,13 @@
       <section id="tab-settings" class="panel hidden">
         <div class="card">
           <h2>Ajustes</h2>
-          <label class="field">Carpeta de descargas
+          <label class="field desktop-only">Carpeta de descargas
             <input id="s-dir" type="text" spellcheck="false">
           </label>
           <label class="field">Idiomas de subtítulos (por prioridad, separados por coma)
             <input id="s-langs" type="text" placeholder="es, en">
           </label>
-          <label class="field">Sesión de tu navegador (para contenido con login)
+          <label class="field desktop-only">Sesión de tu navegador (para contenido con login)
             <select id="s-cookies">
               <option value="auto">Automático (recomendado)</option>
               <option value="">No usar cookies</option>
@@ -267,6 +267,15 @@
           <label class="switch"><input type="checkbox" id="s-sponsor"><span>Quitar patrocinios de YouTube por defecto <small>(SponsorBlock: corta los anuncios dentro del video que marcan otros usuarios)</small></span></label>
           <label class="switch"><input type="checkbox" id="s-sound"><span>Sonido y aviso cuando termina una descarga</span></label>
           <label class="switch"><input type="checkbox" id="s-autoupdate"><span>Actualizar yt-dlp automáticamente al abrir TikSave <small>(una vez al día: es lo que más evita que deje de descargar)</small></span></label>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Sesión por archivo (cookies.txt)</h2><span id="ck-state" class="muted"></span></div>
+          <p class="muted">Úsalo si YouTube pide «confirmar que no eres un bot», si un video es privado o con restricción de edad, o si tu navegador no deja leer su sesión. Exporta tus cookies con una extensión como <b>«Get cookies.txt LOCALLY»</b> (Chrome o Firefox) estando con tu sesión iniciada, y súbelas aquí. Se guardan solo aquí y solo se usan las del sitio que descargas.</p>
+          <div class="row">
+            <button id="ck-upload" class="btn"><svg class="ic"><use href="#i-download"/></svg>Subir cookies.txt</button>
+            <button id="ck-remove" class="btn ghost hidden"><svg class="ic"><use href="#i-trash"/></svg>Quitar</button>
+            <input id="ck-file" type="file" accept=".txt,text/plain" hidden>
+          </div>
         </div>
         <div class="card" id="diag-card">
           <div class="card-head"><h2>Diagnóstico</h2><span id="diag-sum" class="diag-sum"></span></div>

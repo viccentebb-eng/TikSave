@@ -204,3 +204,21 @@ def test_cookies_default_to_auto_and_stay_silent_without_a_browser(tmp_path, mon
     assert st["status"] == "error"
     assert "cookies" not in st["error"].lower()  # no se muestra un error de cookies: la opcion automatica es silenciosa
     assert "sesión" in st["error"].lower()
+
+
+def test_uploaded_cookies_txt_unlocks_private_download(tmp_path, monkeypatch, secret_site):
+    base, _ = secret_site
+    monkeypatch.setenv("HOME", str(tmp_path / "sin_navegadores"))
+    cookies_mod.clear_cache()
+    c = client(tmp_path, monkeypatch)
+    assert c.get("/api/cookies-file").json()["present"] is False
+    bad = c.post("/api/cookies-file", files={"file": ("x.txt", b"esto no es un cookies.txt", "text/plain")})
+    assert bad.status_code == 400
+    txt = "# Netscape HTTP Cookie File\n127.0.0.1\tFALSE\t/\tFALSE\t4102444800\tsession\tabc123\n"
+    info = c.post("/api/cookies-file", files={"file": ("cookies.txt", txt.encode(), "text/plain")}).json()
+    assert info["present"] and info["count"] == 1 and info["domains"] == ["127.0.0.1"]
+    saved = tmp_path / "home" / "cookies.txt"
+    assert oct(saved.stat().st_mode & 0o777) == "0o600"
+    st = wait(c, c.post("/api/download", json={"url": base + "/secret.mp4", "mode": "video"}).json()["id"])
+    assert st["status"] == "done", st
+    assert c.delete("/api/cookies-file").json()["present"] is False and not saved.exists()

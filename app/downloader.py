@@ -98,6 +98,9 @@ def friendly_error(value: Exception | str) -> str:
                     "install-windows.bat (o: pip install -U \"yt-dlp[default,curl-cffi]\") y reinicia TikSave.")
         return ("TikTok rechazó la petición. Pulsa Ajustes > Actualizar yt-dlp y reintenta; "
                 "si persiste, puede ser una restriccion temporal de tu conexión.")
+    if "not a bot" in low or "confirm you" in low and "bot" in low:
+        return ("YouTube pide confirmar que no eres un bot (pasa en servidores/VPS y redes compartidas). Sube tu "
+                "cookies.txt en Ajustes > Sesión por archivo, o descarga desde la extensión de TikSave.")
     if "429" in low or "too many requests" in low:
         return ("El sitio limitó las peticiones por un momento (demasiadas en poco tiempo). Espera unos minutos y vuelve "
                 "a intentar.")
@@ -200,6 +203,7 @@ class Downloader:
         self._cookies: dict[str, list[dict]] = {}  # cookies de la extension por trabajo (solo en memoria)
         self._cookie_files: dict[str, Path] = {}
         self._no_browser_cookies: set[str] = set()  # trabajos que se reintentan sin la sesion del navegador
+        self.cookie_file = settings.path.parent / "cookies.txt"  # sesion subida por el usuario (Ajustes)
 
     # ------------------------------------------------------------------ info
     @staticmethod
@@ -254,7 +258,8 @@ class Downloader:
             return {}
         if job_id in self._cookie_files:
             return {"cookiefile": str(self._cookie_files[job_id])}
-        jar, _browser, warning = session_jar(self.settings.value.cookies_browser, url, referer)
+        jar, _source, warning = session_jar(self.settings.value.cookies_browser, url, referer,
+                                            extra_file=self.cookie_file)
         if warning and self.jobs.get(job_id):
             self._warn(job_id, warning)
         if jar is None or not len(jar):

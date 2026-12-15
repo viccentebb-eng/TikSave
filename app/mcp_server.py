@@ -2,6 +2,7 @@
 
 Uso (stdio):  python -m app.mcp_server
 Habla con la app local en http://127.0.0.1:<TIKSAVE_PORT>; si no está abierta, la arranca en segundo plano.
+Edición VPS: define TIKSAVE_URL=https://tu-dominio y TIKSAVE_TOKEN=<el mismo token del servidor>.
 """
 from __future__ import annotations
 
@@ -20,7 +21,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 logging.getLogger("httpx").setLevel(logging.WARNING)  # no llenar el canal de Claude con cada peticion
 PORT = int(os.getenv("TIKSAVE_PORT", "8173"))
-API = f"http://127.0.0.1:{PORT}"
+REMOTE = os.getenv("TIKSAVE_URL", "").rstrip("/")
+API = REMOTE or f"http://127.0.0.1:{PORT}"
+HEADERS = {"Authorization": f"Bearer {os.environ['TIKSAVE_TOKEN']}"} if os.getenv("TIKSAVE_TOKEN") else {}
 ROOT = Path(__file__).resolve().parent.parent
 TEXT_EXT = {".md", ".txt", ".srt", ".vtt", ".json", ".csv", ".html", ".htm"}
 TERMINAL = {"done", "error", "cancelled"}
@@ -35,7 +38,7 @@ server = MCPServer(
         "resultado con tiksave_wait. Para leer una transcripción o una ficha usa tiksave_read_text con la ruta "
         "que aparece en tiksave_library o en los archivos del trabajo."
     ),
-    version="0.7.0",
+    version="0.8.0",
 )
 
 
@@ -61,9 +64,12 @@ def _spawn_app() -> None:
 
 
 async def _client() -> httpx.AsyncClient:
-    client = httpx.AsyncClient(timeout=60)
+    client = httpx.AsyncClient(timeout=60, headers=HEADERS)
     if await _healthy(client):
         return client
+    if REMOTE:
+        await client.aclose()
+        raise ToolError(f"No pude conectar con {REMOTE}. Revisa TIKSAVE_URL y TIKSAVE_TOKEN.")
     _spawn_app()
     for _ in range(40):
         await asyncio.sleep(0.5)

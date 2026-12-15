@@ -39,6 +39,7 @@ async function api(path, options = {}) {
     throw new Error("No se pudo conectar con TikSave.");
   }
   $("#offline").classList.add("hidden");
+  if (res.status === 401 && !path.startsWith("/api/login")) { location.href = "/login"; throw new Error("Inicia sesión."); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const detail = typeof data.detail === "string" ? data.detail : "Datos no válidos.";
@@ -84,6 +85,18 @@ const encPath = (rel) => rel.split("/").map(encodeURIComponent).join("/");
 const norm = (p) => String(p).replace(/\\/g, "/");
 
 let health = null;
+const isServer = () => health?.mode === "server";
+function applyMode() {
+  const srv = isServer();
+  document.body.classList.toggle("server", srv);
+  $("#lib-open").classList.toggle("hidden", srv);
+  const reveal = $("#m-reveal"); reveal.lastChild.textContent = srv ? "Descargar a mi equipo" : "Mostrar en carpeta";
+  if (srv && !$("#logout")) {
+    $("#theme").before(h("button", { id: "logout", class: "btn ghost small", type: "button", onclick: async () => {
+      try { await post("/api/logout"); } finally { location.href = "/login"; }
+    } }, "Salir"));
+  }
+}
 let prefs = null;  // ajustes guardados (calidad por defecto, sonido...)
 let unseenDone = 0;
 let downloadDir = "";
@@ -155,7 +168,7 @@ const THEMES = ["auto", "dark", "light"], THEME_NAME = { auto: "auto", dark: "os
 function applyTheme(t) {
   const root = document.documentElement;
   if (t === "auto") root.removeAttribute("data-theme"); else root.dataset.theme = t;
-  $("#theme").textContent = `Tema: ${THEME_NAME[t]}`;
+  $("#theme").replaceChildren(h("span", { class: "theme-pre" }, "Tema: "), THEME_NAME[t]);
 }
 $("#theme").addEventListener("click", () => {
   const next = THEMES[(THEMES.indexOf(store.get("theme", "auto")) + 1) % THEMES.length];
@@ -533,7 +546,7 @@ function updateJobCard(card, job) {
   if (ACTIVE.has(job.status)) actions.append(btn("Cancelar", "x", () => post(`/api/jobs/${job.id}/cancel`).then(refreshJobs).catch((e) => toast(e.message, "error"))));
   if (job.status === "done" && job.files?.length) {
     actions.append(btn("Ver", "play", () => openItem(jobAsItem(job)), "primary"));
-    actions.append(btn("Carpeta", "folder", () => revealPath(relPath(job.filename || job.files[0]))));
+    actions.append(btn(isServer() ? "Descargar" : "Carpeta", isServer() ? "download" : "folder", () => revealPath(relPath(job.filename || job.files[0]))));
   }
   if ((job.status === "error" || job.status === "cancelled") && job.kind !== "record") actions.append(btn("Reintentar", "retry", () => post(`/api/jobs/${job.id}/retry`).then(refreshJobs).catch((e) => toast(e.message, "error"))));
   if (!ACTIVE.has(job.status)) actions.append(btn("Quitar", "x", () => api(`/api/jobs/${job.id}`, { method: "DELETE" }).then(refreshJobs), "ghost"));
@@ -567,7 +580,7 @@ function syncJobs(jobs) {
     if (before && ACTIVE.has(before) && !ACTIVE.has(job.status)) {
       if (job.status === "done") {
         const file = job.filename;
-        toast(`Listo: ${(job.title || job.url).slice(0, 70)}`, "ok", file ? { label: "Mostrar", run: () => revealPath(relPath(file)) } : null);
+        toast(`Listo: ${(job.title || job.url).slice(0, 70)}`, "ok", file ? { label: isServer() ? "Descargar" : "Mostrar", run: () => revealPath(relPath(file)) } : null);
         chime(true);
         if (document.hidden) unseenDone++;
         if (!$("#tab-library").classList.contains("hidden")) loadLibrary();
@@ -746,6 +759,10 @@ libTab.addEventListener("drop", (e) => {
 });
 
 async function revealPath(rel) {
+  if (isServer()) {  // edición VPS: el archivo se baja a este equipo
+    if (rel) { const a = h("a", { href: `/files/${encPath(rel)}?download=1`, download: "" }); document.body.append(a); a.click(); a.remove(); }
+    return;
+  }
   try { await post("/api/open-folder", rel ? { path: rel } : {}); } catch (err) { toast(err.message, "error"); }
 }
 
@@ -927,6 +944,7 @@ async function loadSettings() {
     $("#s-dir").value = s.download_dir; $("#s-langs").value = s.subtitle_langs.join(", ");
     $("#s-site").checked = s.organize_by_site; $("#s-h264").checked = s.prefer_h264; $("#s-other").checked = s.allow_other_sites; $("#s-cookies").value = s.cookies_browser || "";
     applyPrefs(s);
+    loadCookieFile();
     renderSystem();
   } catch (err) { toast(err.message, "error"); }
 }
@@ -983,6 +1001,31 @@ async function saveSettings(silent = false) {
 $("#s-save").addEventListener("click", () => saveSettings());
 $$("#tab-settings select, #tab-settings input[type=checkbox]").forEach((el) => el.addEventListener("change", () => saveSettings(true)));
 
+// ---------- sesión por archivo (cookies.txt) ----------
+function renderCookieFile(info) {
+  const st = $("#ck-state");
+  st.textContent = info.present ? `Activa · ${info.count} ${info.count === 1 ? "cookie" : "cookies"} · ${info.domains.slice(0, 4).join(", ")}${info.domains.length > 4 ? "…" : ""}` : "Sin archivo";
+  st.className = info.present ? "diag-sum ok" : "muted";
+  $("#ck-remove").classList.toggle("hidden", !info.present);
+}
+async function loadCookieFile() { try { renderCookieFile(await api("/api/cookies-file")); } catch { /* opcional */ } }
+$("#ck-upload").addEventListener("click", () => $("#ck-file").click());
+$("#ck-file").addEventListener("change", async () => {
+  const file = $("#ck-file").files[0]; $("#ck-file").value = "";
+  if (!file) return;
+  const form = new FormData(); form.append("file", file);
+  try {
+    const res = await fetch("/api/cookies-file", { method: "POST", body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "No se pudo subir el archivo.");
+    renderCookieFile(data); toast(`Sesión guardada: ${data.count} ${data.count === 1 ? "cookie" : "cookies"}.`, "ok");
+  } catch (err) { toast(err.message, "error"); }
+});
+$("#ck-remove").addEventListener("click", async () => {
+  try { renderCookieFile(await api("/api/cookies-file", { method: "DELETE" })); toast("Sesión por archivo quitada.", "ok"); }
+  catch (err) { toast(err.message, "error"); }
+});
+
 // ---------- diagnóstico ----------
 let diagReport = "";
 async function runDiagnostics() {
@@ -1015,6 +1058,11 @@ $("#s-update").addEventListener("click", async (ev) => {
     out.textContent = r.output + (r.ok ? (r.restart_required ? "\n\nListo. Cierra y vuelve a abrir TikSave para usar la versión nueva." : "\n\nYa tenías la última versión.") : "");
     out.classList.remove("hidden");
     toast(!r.ok ? "No se pudo actualizar." : r.restart_required ? "yt-dlp actualizado. Reinicia TikSave." : "yt-dlp ya está al día.", r.ok ? "ok" : "error");
+    if (r.ok && r.restart_required && isServer()) {  // en el VPS se reinicia solo (Docker lo vuelve a levantar)
+      out.textContent += "\nReiniciando el servidor…";
+      await post("/api/restart").catch(() => {});
+      for (let i = 0; i < 60; i++) { await new Promise((ok) => setTimeout(ok, 2000)); try { await api("/api/health"); location.reload(); return; } catch { /* aún arrancando */ } }
+    }
   } catch (err) { toast(err.message, "error"); }
   btn.disabled = false; btn.textContent = "Actualizar yt-dlp ahora";
 });
@@ -1024,6 +1072,7 @@ async function initHealth() {
   health = await api("/api/health");
   downloadDir = health.download_dir; sites = health.sites; anySite = health.allow_other_sites !== false;
   renderSystem();
+  applyMode();
 }
 (async function init() {
   try { await initHealth(); } catch { /* banner offline */ }

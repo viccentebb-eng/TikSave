@@ -10,12 +10,13 @@ from urllib.parse import urlparse
 
 import uvicorn
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from app import __version__
+from app import __version__, server_mode
 from app.capture import CaptureOptions, CaptureService, browser_available
 from app.convert import has_pandoc
+from app.cookies import file_summary, save_cookie_upload
 from app.config import SettingsStore, app_home
 from app.downloader import Downloader, friendly_error
 from app.jobs import JobStore
@@ -27,7 +28,8 @@ from app.page_preview import preview as page_preview
 from app.thumbs import ensure_thumb
 from app.uploads import save_upload
 from app.models import (BatchRequest, TrimRequest, CaptureRequest, DownloadRequest, ExpandRequest, InspectRequest,
-                        ConvertRequest, PathRequest, PathsRequest, RecordingChunk, RecordingFinish, RecordingStart, SettingsUpdate)
+                        ConvertRequest, LoginRequest, PathRequest, PathsRequest, RecordingChunk, RecordingFinish, RecordingStart,
+                        SettingsUpdate)
 from app.security import SUPPORTED_SITES, validate_media_url
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -38,9 +40,13 @@ LOCAL_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 EXTENSION_ORIGIN_PREFIXES = ("moz-extension://", "chrome-extension://")
 
 
-def create_app(home: Path | None = None) -> FastAPI:
+def create_app(home: Path | None = None, server: bool | None = None) -> FastAPI:
     home = home or app_home()
+    server = server_mode.enabled() if server is None else server
+    auth = server_mode.ServerAuth(home) if server else None  # edicion VPS: contraseña obligatoria
     settings = SettingsStore(home / "settings.json")
+    if auth and settings.value.cookies_browser:
+        settings.update({"cookies_browser": ""})  # en un servidor no hay navegador del que leer tu sesion
     jobs = JobStore(home / "history.json")
     downloader = Downloader(settings, jobs)
     capturer = CaptureService(settings, jobs, downloader.pool)
@@ -54,6 +60,8 @@ def create_app(home: Path | None = None) -> FastAPI:
     @api.middleware("http")
     async def local_only(request: Request, call_next):
         """Bloquea DNS-rebinding (Host) y peticiones de otras webs (Origin) hacia esta app local."""
+        if auth:
+            return await server_guard(request, call_next)
         host = request.headers.get("host", "")
         if host not in LOCAL_HOSTS and not host.startswith("testserver"):
             return JSONResponse({"detail": "Host no permitido."}, status_code=403)
@@ -70,6 +78,62 @@ def create_app(home: Path | None = None) -> FastAPI:
             response.headers["Access-Control-Allow-Headers"] = "Content-Type"
         return response
 
+    async def server_guard(request: Request, call_next):
+        """Edición VPS: todo exige sesión (cookie firmada) o token, y las escrituras deben venir de esta misma web."""
+        host = request.headers.get("host", "")
+        path = request.url.path
+        if path == "/healthz":  # el HEALTHCHECK de Docker entra por 127.0.0.1; solo responde {"ok": true}
+            return await call_next(request)
+        if not auth.host_allowed(host):
+            return JSONResponse({"detail": "Host no permitido."}, status_code=403)
+        authed = auth.valid_session(request.cookies.get(server_mode.COOKIE)) \
+            or auth.valid_bearer(request.headers.get("authorization"))
+        if path not in server_mode.PUBLIC_PATHS and not authed:
+            if request.method == "GET" and not path.startswith(("/api/", "/files/")):
+                return RedirectResponse("/login", status_code=303)
+            return JSONResponse({"detail": "Inicia sesión."}, status_code=401)
+        origin = request.headers.get("origin")
+        if origin and request.method not in ("GET", "HEAD", "OPTIONS") and urlparse(origin).netloc.lower() != host.lower():
+            return JSONResponse({"detail": "Origen no permitido."}, status_code=403)
+        response = await call_next(request)
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
+
+    if auth:
+        @api.get("/login", response_model=None)
+        def login_page(request: Request):
+            if auth.valid_session(request.cookies.get(server_mode.COOKIE)):
+                return RedirectResponse("/", status_code=303)
+            return HTMLResponse(server_mode.LOGIN_HTML, headers={"Cache-Control": "no-store"})
+
+        @api.post("/api/login")
+        def login(payload: LoginRequest, request: Request, response: Response) -> dict:
+            ip = request.client.host if request.client else "?"
+            if auth.locked(ip):
+                raise HTTPException(status_code=429, detail="Demasiados intentos. Espera 10 minutos.")
+            if not auth.check_password(ip, payload.password):
+                raise HTTPException(status_code=401, detail="Contraseña incorrecta.")
+            response.set_cookie(server_mode.COOKIE, auth.new_session(), max_age=server_mode.SESSION_DAYS * 86400,
+                                httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/")
+            return {"ok": True}
+
+        @api.post("/api/logout")
+        def logout(response: Response) -> dict:
+            response.delete_cookie(server_mode.COOKIE, path="/")
+            return {"ok": True}
+
+        @api.post("/api/restart")
+        def restart() -> dict:
+            """Tras actualizar yt-dlp: el proceso sale y Docker lo vuelve a levantar con la versión nueva."""
+            threading.Timer(1.5, lambda: os._exit(0)).start()
+            return {"ok": True}
+
+    @api.get("/healthz")
+    def healthz() -> dict:
+        return {"ok": True}
+
     api.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     def bad(exc: Exception, status: int = 400) -> HTTPException:
@@ -81,7 +145,7 @@ def create_app(home: Path | None = None) -> FastAPI:
 
     @api.get("/api/health")
     def health() -> dict:
-        return {"ok": True, "name": "TikSave", "version": __version__,
+        return {"ok": True, "name": "TikSave", "version": __version__, "mode": "server" if auth else "desktop",
                 "download_dir": str(settings.download_dir),
                 "sites": {name: list(domains) for name, domains in SUPPORTED_SITES.items()},
                 "allow_other_sites": settings.value.allow_other_sites,
@@ -264,17 +328,19 @@ def create_app(home: Path | None = None) -> FastAPI:
         return {"path": str(saved.relative_to(settings.download_dir)).replace("\\", "/"), "name": saved.name}
 
     @api.get("/files/{rel:path}")
-    def files(rel: str) -> FileResponse:
+    def files(rel: str, download: bool = False) -> FileResponse:
         try:
             target = resolve_inside(settings.download_dir, rel)
         except ValueError as exc:
             raise bad(exc, 403) from exc
         if not target.is_file():
             raise HTTPException(status_code=404, detail="Archivo no encontrado")
-        return FileResponse(target)
+        return FileResponse(target, filename=target.name) if download else FileResponse(target)
 
     @api.post("/api/open-folder")
     def open_folder(payload: PathRequest | None = None) -> dict:
+        if auth:
+            raise HTTPException(status_code=400, detail="En el servidor no hay carpeta que abrir: usa «Descargar».")
         base = settings.download_dir
         base.mkdir(parents=True, exist_ok=True)
         try:
@@ -286,11 +352,29 @@ def create_app(home: Path | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail=f"No se pudo abrir la carpeta: {exc}") from exc
         return {"ok": True, "path": str(target)}
 
+    @api.get("/api/cookies-file")
+    def cookies_file_info() -> dict:
+        return file_summary(downloader.cookie_file)
+
+    @api.post("/api/cookies-file")
+    def cookies_file_upload(file: UploadFile = File(...)) -> dict:
+        try:
+            return save_cookie_upload(file.file.read(3_000_001), downloader.cookie_file)
+        except ValueError as exc:
+            raise bad(exc) from exc
+        finally:
+            file.file.close()
+
+    @api.delete("/api/cookies-file")
+    def cookies_file_delete() -> dict:
+        downloader.cookie_file.unlink(missing_ok=True)
+        return file_summary(downloader.cookie_file)
+
     @api.get("/api/diagnostics")
     def diagnostics(full: bool = False) -> dict:
         from app.diagnostics import report_text, run
 
-        result = run(settings, probe=lambda url: downloader._probe(url, {}), full=full)
+        result = run(settings, probe=lambda url: downloader._probe(url, {}), full=full, cookie_file=downloader.cookie_file)
         return {**result, "report": report_text(result)}
 
     @api.post("/api/update-ytdlp")
@@ -314,6 +398,10 @@ def _port_free() -> bool:
 def main() -> None:
     import sys
 
+    if server_mode.enabled():  # edición VPS: escucha en la red, detrás de Caddy (HTTPS)
+        uvicorn.run(app, host=os.getenv("TIKSAVE_HOST", "0.0.0.0"), port=PORT, log_level="info",
+                    proxy_headers=True, forwarded_allow_ips=os.getenv("TIKSAVE_TRUSTED_PROXIES", "127.0.0.1"))
+        return
     open_browser = "--no-browser" not in sys.argv[1:]
     url = f"http://127.0.0.1:{PORT}"
     if not _port_free():

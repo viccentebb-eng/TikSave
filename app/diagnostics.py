@@ -17,7 +17,7 @@ from typing import Any, Callable
 import httpx
 
 from app import __version__
-from app.cookies import AUTO_ORDER, browser_jar
+from app.cookies import AUTO_ORDER, browser_jar, file_summary
 from app.updater import installed_version, version_age_days
 
 TEST_VIDEO = "https://www.youtube.com/watch?v=jNQXAC9IVRw"  # "Me at the zoo": 19 s, público desde 2005
@@ -89,10 +89,14 @@ def check_curl_cffi() -> dict[str, str]:
                   'Ejecuta: pip install -U "yt-dlp[default,curl-cffi]"')
 
 
-def check_cookies(setting: str) -> dict[str, str]:
+def check_cookies(setting: str, cookie_file: Path | None = None) -> dict[str, str]:
+    uploaded = file_summary(cookie_file) if cookie_file else {"present": False}
+    if uploaded["present"]:
+        sites = ", ".join(uploaded["domains"][:6]) + ("…" if len(uploaded["domains"]) > 6 else "")
+        return _check("cookies", "Sesión (cookies.txt)", "ok", f"Archivo subido con {uploaded['count']} cookies ({sites}).")
     if not setting:
-        return _check("cookies", "Sesión del navegador", "warn", "Desactivada: lo privado o con edad no bajará.",
-                      "Ajustes > Cookies: «Automático».")
+        return _check("cookies", "Sesión del navegador", "warn", "Sin sesión: lo privado o con edad no bajará.",
+                      "Sube tu cookies.txt en Ajustes > Sesión por archivo.")
     names = AUTO_ORDER if setting == "auto" else (setting,)
     readable, failed = [], []
     for name in names:
@@ -140,14 +144,19 @@ def check_youtube(probe: Callable[[str], dict[str, Any]]) -> dict[str, str]:
     except Exception as exc:  # noqa: BLE001
         from app.downloader import clean_error
 
-        return _check("test", "Prueba con YouTube", "bad", clean_error(exc)[:240],
+        text = clean_error(exc)
+        if "bot" in text.lower():
+            return _check("test", "Prueba con YouTube", "warn", "YouTube pide confirmar que no eres un bot desde esta red.",
+                          "Sube tu cookies.txt en Ajustes > Sesión por archivo (en un VPS es casi obligatorio).")
+        return _check("test", "Prueba con YouTube", "bad", text[:240],
                       "Actualiza yt-dlp (Ajustes) y revisa Internet / Deno.")
 
 
-def run(settings, probe: Callable[[str], dict[str, Any]] | None = None, full: bool = False) -> dict[str, Any]:
+def run(settings, probe: Callable[[str], dict[str, Any]] | None = None, full: bool = False,
+        cookie_file: Path | None = None) -> dict[str, Any]:
     value = settings.value
     checks = [check_internet(), check_ytdlp(), check_ffmpeg(), check_js_runtime(), check_curl_cffi(),
-              check_cookies(value.cookies_browser), check_folder(Path(value.download_dir))]
+              check_cookies(value.cookies_browser, cookie_file), check_folder(Path(value.download_dir))]
     if full and probe is not None:
         checks.append(check_youtube(probe))
     worst = "bad" if any(c["status"] == "bad" for c in checks) else (
