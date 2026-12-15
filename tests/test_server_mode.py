@@ -100,6 +100,20 @@ def test_files_can_be_downloaded_to_the_device(srv):
     assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
 
 
+def test_saved_html_cannot_run_scripts_in_tiksave(srv):
+    """Una página HTML/SVG guardada o subida se abre aislada (CSP sandbox): sus scripts no pueden usar la sesión."""
+    c, tmp = srv
+    (tmp / "dl").mkdir(exist_ok=True)
+    (tmp / "dl" / "pagina.html").write_text("<script>fetch('/api/settings')</script>", encoding="utf-8")
+    (tmp / "dl" / "dibujo.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+    (tmp / "dl" / "foto.txt").write_text("x", encoding="utf-8")
+    c.post("/api/login", json={"password": PASSWORD})
+    for name in ("pagina.html", "dibujo.svg"):
+        csp = c.get(f"/files/{name}").headers.get("content-security-policy", "")
+        assert csp.startswith("sandbox") and "allow-scripts" not in csp and "allow-same-origin" not in csp
+    assert "content-security-policy" not in c.get("/files/foto.txt").headers
+
+
 def test_desktop_mode_is_unchanged(tmp_path, monkeypatch):
     monkeypatch.setenv("TIKSAVE_DOWNLOAD_DIR", str(tmp_path / "dl"))
     c = TestClient(create_app(tmp_path / "home", server=False))

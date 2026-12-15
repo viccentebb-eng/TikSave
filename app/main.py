@@ -40,6 +40,10 @@ LOCAL_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 EXTENSION_ORIGIN_PREFIXES = ("moz-extension://", "chrome-extension://")
 
 
+ACTIVE_DOC_SUFFIXES = {".html", ".htm", ".xhtml", ".shtml", ".svg", ".svgz", ".xml", ".xsl", ".mht", ".mhtml"}
+ISOLATED_DOC_CSP = "sandbox allow-popups allow-popups-to-escape-sandbox"
+
+
 def create_app(home: Path | None = None, server: bool | None = None) -> FastAPI:
     home = home or app_home()
     server = server_mode.enabled() if server is None else server
@@ -335,7 +339,11 @@ def create_app(home: Path | None = None, server: bool | None = None) -> FastAPI:
             raise bad(exc, 403) from exc
         if not target.is_file():
             raise HTTPException(status_code=404, detail="Archivo no encontrado")
-        return FileResponse(target, filename=target.name) if download else FileResponse(target)
+        if download:
+            return FileResponse(target, filename=target.name)
+        # Páginas guardadas o subidas: se abren aisladas (origen propio, sin scripts) para que no usen la sesión.
+        headers = {"Content-Security-Policy": ISOLATED_DOC_CSP} if target.suffix.lower() in ACTIVE_DOC_SUFFIXES else None
+        return FileResponse(target, headers=headers)
 
     @api.post("/api/open-folder")
     def open_folder(payload: PathRequest | None = None) -> dict:
