@@ -124,7 +124,8 @@ def create_app(home: Path | None = None) -> FastAPI:
             return downloader.enqueue(
                 payload.url, payload.mode, payload.transcript, payload.cover, payload.notes,
                 start=payload.start, end=payload.end, referer=payload.referer, title=payload.title,
-                cookies=[c.model_dump() for c in payload.cookies] if payload.cookies else None, subs=payload.subs)
+                cookies=[c.model_dump() for c in payload.cookies] if payload.cookies else None, subs=payload.subs,
+                quality=payload.quality, audio_bitrate=payload.audio_bitrate, sponsorblock=payload.sponsorblock)
         except ValueError as exc:
             raise bad(exc) from exc
 
@@ -133,7 +134,9 @@ def create_app(home: Path | None = None) -> FastAPI:
         created, rejected = [], []
         for url in dict.fromkeys(u.strip() for u in payload.urls if u.strip()):
             try:
-                created.append(downloader.enqueue(url, payload.mode, payload.transcript, payload.cover, payload.notes, subs=payload.subs))
+                created.append(downloader.enqueue(url, payload.mode, payload.transcript, payload.cover, payload.notes,
+                                                  subs=payload.subs, quality=payload.quality,
+                                                  audio_bitrate=payload.audio_bitrate, sponsorblock=payload.sponsorblock))
             except ValueError as exc:
                 rejected.append({"url": url, "error": str(exc)})
         if not created:
@@ -282,6 +285,13 @@ def create_app(home: Path | None = None) -> FastAPI:
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=500, detail=f"No se pudo abrir la carpeta: {exc}") from exc
         return {"ok": True, "path": str(target)}
+
+    @api.get("/api/diagnostics")
+    def diagnostics(full: bool = False) -> dict:
+        from app.diagnostics import report_text, run
+
+        result = run(settings, probe=lambda url: downloader._probe(url, {}), full=full)
+        return {**result, "report": report_text(result)}
 
     @api.post("/api/update-ytdlp")
     def update_ytdlp() -> dict:

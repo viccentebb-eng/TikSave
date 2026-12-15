@@ -48,10 +48,27 @@ async function api(path, options = {}) {
 }
 const post = (path, body = {}) => api(path, { method: "POST", body: JSON.stringify(body) });
 
-function toast(text, type = "") {
+function toast(text, type = "", action = null) {
   const el = h("div", { class: `toast ${type}` }, text);
+  if (action) el.append(h("button", { class: "toast-act", onclick: () => { el.remove(); action.run(); } }, action.label));
   $("#toasts").append(el);
-  setTimeout(() => el.remove(), type === "error" ? 7000 : 3800);
+  setTimeout(() => el.remove(), type === "error" ? 7000 : action ? 6500 : 3800);
+}
+
+// Aviso sonoro corto (sin archivos de audio ni permisos): dos notas al terminar, una grave si falla.
+let audioCtx = null;
+function chime(ok = true) {
+  if (prefs && prefs.notify_sound === false) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const notes = ok ? [880, 1320] : [330];
+    notes.forEach((freq, i) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime + i * 0.13;
+      o.frequency.value = freq; o.type = "sine";
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+      o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + 0.3);
+    });
+  } catch { /* sin audio */ }
 }
 
 const store = {
@@ -67,6 +84,8 @@ const encPath = (rel) => rel.split("/").map(encodeURIComponent).join("/");
 const norm = (p) => String(p).replace(/\\/g, "/");
 
 let health = null;
+let prefs = null;  // ajustes guardados (calidad por defecto, sonido...)
+let unseenDone = 0;
 let downloadDir = "";
 function relPath(abs) {
   const a = norm(abs), base = norm(downloadDir).replace(/\/$/, "");
@@ -211,6 +230,10 @@ function updateDownloadUi() {
     hint.append(h("div", { class: "bad" }, "Esto es una conversación de ChatGPT/Gemini/Claude: yt-dlp no puede leerla. "),
       h("button", { class: "btn small", onclick: () => { $("#cap-url").value = chatLink; showTab("capture"); toast("Para guardar la conversación con tu sesión, usa la extensión → Capturar esta página.", "ok"); } }, "Ir a Capturar web"));
   }
+  $("#o-quality-wrap").classList.toggle("hidden", mode !== "video");
+  $("#o-bitrate-wrap").classList.toggle("hidden", mode !== "mp3");
+  const ytLinks = valid.some((u) => /(^|\.)(youtube\.com|youtu\.be)$/i.test(new URL(u).hostname));
+  $("#o-sponsor-wrap").classList.toggle("hidden", !["video", "mp3", "audio"].includes(mode) || (valid.length > 0 && !ytLinks));
   const textOnly = mode === "transcript", coverOnly = mode === "cover";
   $("#x-transcript").disabled = textOnly; if (textOnly) $("#x-transcript").checked = true;
   $("#x-cover").disabled = coverOnly; if (coverOnly) $("#x-cover").checked = true;
@@ -359,8 +382,7 @@ function renderExplorer() {
     const urls = chosen().map((i) => i.url);
     const mode = currentMode();
     try {
-      const res = await post("/api/download/batch", { urls, mode, transcript: $("#x-transcript").checked, notes: $("#x-notes").checked,
-        cover: $("#x-cover").checked, subs: $("#x-subs").checked });
+      const res = await post("/api/download/batch", { urls, mode, ...downloadExtras() });
       toast(`${res.jobs.length} descarga${res.jobs.length === 1 ? "" : "s"} en cola.`, "ok");
       refreshJobs();
     } catch (err) { toast(err.message, "error"); }
@@ -374,13 +396,19 @@ function renderExplorer() {
   sync();
 }
 
+function downloadExtras() {
+  return { transcript: $("#x-transcript").checked, notes: $("#x-notes").checked, cover: $("#x-cover").checked,
+    subs: $("#x-subs").checked, quality: $("#o-quality").value, audio_bitrate: Number($("#o-bitrate").value),
+    sponsorblock: $("#o-sponsor").checked };
+}
+
 $("#go").addEventListener("click", async () => {
   const urls = extractUrls(urlsEl.value).filter(hostOk);
   if (!urls.length) return;
   const btn = $("#go"); btn.disabled = true;
   try {
     const mode = currentMode();
-    const extras = { transcript: $("#x-transcript").checked, notes: $("#x-notes").checked, cover: $("#x-cover").checked, subs: $("#x-subs").checked };
+    const extras = downloadExtras();
     const clip = urls.length === 1 && !$("#trim-box").classList.contains("hidden") && $("#trim-on").checked
       && rangeDl && !rangeDl.isFull() ? rangeDl.get() : null;
     if (clip) {
@@ -537,8 +565,13 @@ function syncJobs(jobs) {
     if (list.children[index] !== el) list.insertBefore(el, list.children[index] || null);
     const before = prevStatus.get(job.id);
     if (before && ACTIVE.has(before) && !ACTIVE.has(job.status)) {
-      if (job.status === "done") { toast(`Listo: ${(job.title || job.url).slice(0, 70)}`, "ok"); if (!$("#tab-library").classList.contains("hidden")) loadLibrary(); }
-      else if (job.status === "error") toast(job.error || "Falló una descarga.", "error");
+      if (job.status === "done") {
+        const file = job.filename;
+        toast(`Listo: ${(job.title || job.url).slice(0, 70)}`, "ok", file ? { label: "Mostrar", run: () => revealPath(relPath(file)) } : null);
+        chime(true);
+        if (document.hidden) unseenDone++;
+        if (!$("#tab-library").classList.contains("hidden")) loadLibrary();
+      } else if (job.status === "error") { toast(job.error || "Falló una descarga.", "error"); chime(false); }
     }
     prevStatus.set(job.id, job.status);
   });
@@ -549,7 +582,7 @@ function syncJobs(jobs) {
   const active = jobs.filter((j) => ACTIVE.has(j.status)).length;
   $("#q-count").textContent = active; $("#q-count").classList.toggle("hidden", !active);
   $("#q-empty").classList.toggle("hidden", jobs.length > 0);
-  document.title = active ? `(${active}) TikSave` : "TikSave";
+  document.title = active ? `(${active}) TikSave` : unseenDone ? `✓ ${unseenDone} listo${unseenDone === 1 ? "" : "s"} · TikSave` : "TikSave";
 }
 
 async function refreshJobs() {
@@ -893,6 +926,7 @@ async function loadSettings() {
     const s = await api("/api/settings");
     $("#s-dir").value = s.download_dir; $("#s-langs").value = s.subtitle_langs.join(", ");
     $("#s-site").checked = s.organize_by_site; $("#s-h264").checked = s.prefer_h264; $("#s-other").checked = s.allow_other_sites; $("#s-cookies").value = s.cookies_browser || "";
+    applyPrefs(s);
     renderSystem();
   } catch (err) { toast(err.message, "error"); }
 }
@@ -924,24 +958,65 @@ function renderSystem() {
   ["#c-docx", "#c-epub"].forEach((id) => { $(id).disabled = !c.pandoc; if (!c.pandoc) $(id).checked = false; });
   ["#c-shot", "#c-pdf"].forEach((id) => { $(id).disabled = !c.browser; if (!c.browser) $(id).checked = false; });
 }
-$("#s-save").addEventListener("click", async () => {
+function applyPrefs(s) {
+  prefs = s;
+  $("#s-quality").value = s.video_quality; $("#s-bitrate").value = String(s.audio_bitrate);
+  $("#s-parallel").value = String(s.max_concurrent); $("#s-rate").value = String(s.rate_limit_kb);
+  if (![...$("#s-rate").options].some((o) => o.value === String(s.rate_limit_kb))) $("#s-rate").append(h("option", { value: String(s.rate_limit_kb) }, `${s.rate_limit_kb} KB/s`)), $("#s-rate").value = String(s.rate_limit_kb);
+  $("#s-template").value = s.filename_template; $("#s-sponsor").checked = s.sponsorblock;
+  $("#s-sound").checked = s.notify_sound; $("#s-autoupdate").checked = s.auto_update_ytdlp;
+  // La tarjeta Descargar arranca con los valores por defecto de Ajustes.
+  $("#o-quality").value = s.video_quality; $("#o-bitrate").value = String(s.audio_bitrate); $("#o-sponsor").checked = s.sponsorblock;
+}
+async function saveSettings(silent = false) {
   try {
-    await api("/api/settings", { method: "PUT", body: JSON.stringify({
+    const s = await api("/api/settings", { method: "PUT", body: JSON.stringify({
       download_dir: $("#s-dir").value.trim(), subtitle_langs: $("#s-langs").value.split(",").map((x) => x.trim()).filter(Boolean),
-      organize_by_site: $("#s-site").checked, prefer_h264: $("#s-h264").checked, allow_other_sites: $("#s-other").checked, cookies_browser: $("#s-cookies").value }) });
-    await initHealth(); toast("Ajustes guardados.", "ok");
+      organize_by_site: $("#s-site").checked, prefer_h264: $("#s-h264").checked, allow_other_sites: $("#s-other").checked, cookies_browser: $("#s-cookies").value,
+      video_quality: $("#s-quality").value, audio_bitrate: Number($("#s-bitrate").value), max_concurrent: Number($("#s-parallel").value),
+      rate_limit_kb: Number($("#s-rate").value), filename_template: $("#s-template").value, sponsorblock: $("#s-sponsor").checked,
+      notify_sound: $("#s-sound").checked, auto_update_ytdlp: $("#s-autoupdate").checked }) });
+    applyPrefs(s);
+    await initHealth(); toast(silent ? "Guardado." : "Ajustes guardados.", "ok");
   } catch (err) { toast(err.message, "error"); }
+}
+$("#s-save").addEventListener("click", () => saveSettings());
+$$("#tab-settings select, #tab-settings input[type=checkbox]").forEach((el) => el.addEventListener("change", () => saveSettings(true)));
+
+// ---------- diagnóstico ----------
+let diagReport = "";
+async function runDiagnostics() {
+  const btn = $("#diag-run"), list = $("#diag"), sum = $("#diag-sum");
+  btn.disabled = true; btn.textContent = "Revisando…"; $("#diag-copy").disabled = true;
+  sum.className = "diag-sum"; sum.textContent = "";
+  list.replaceChildren(h("li", {}, h("span", { class: "dot spin" }), h("span", {}, "Revisando Internet, componentes y una prueba real con YouTube (unos segundos)…")));
+  try {
+    const r = await withTimeout(api("/api/diagnostics?full=1"), 60000);
+    diagReport = r.report;
+    list.replaceChildren(...r.checks.map((c) => h("li", {}, h("span", { class: `dot ${c.status === "ok" ? "" : c.status}` }),
+      h("span", {}, h("b", {}, c.label), ` — ${c.detail}`, c.fix ? h("span", { class: "fix" }, `Cómo arreglarlo: ${c.fix}`) : ""))));
+    const bad = r.checks.filter((c) => c.status === "bad").length, warn = r.checks.filter((c) => c.status === "warn").length;
+    sum.className = `diag-sum ${r.status}`;
+    sum.textContent = bad ? `${bad} problema${bad === 1 ? "" : "s"}` : warn ? `Todo funciona · ${warn} aviso${warn === 1 ? "" : "s"}` : "Todo funciona";
+    $("#diag-copy").disabled = false;
+  } catch (err) { list.replaceChildren(h("li", {}, h("span", { class: "dot bad" }), h("span", {}, err.message))); }
+  btn.disabled = false; btn.textContent = "Ejecutar diagnóstico";
+}
+$("#diag-run").addEventListener("click", runDiagnostics);
+$("#diag-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(diagReport); toast("Informe copiado. Pégalo donde pidas ayuda.", "ok"); }
+  catch { toast("No se pudo copiar. Selecciona el texto manualmente.", "error"); }
 });
 $("#s-update").addEventListener("click", async (ev) => {
   const btn = ev.currentTarget; btn.disabled = true; btn.textContent = "Actualizando…";
   const out = $("#s-update-out");
   try {
     const r = await post("/api/update-ytdlp");
-    out.textContent = r.output + (r.ok ? "\n\nListo. Cierra y vuelve a abrir TikSave para usar la versión nueva." : "");
+    out.textContent = r.output + (r.ok ? (r.restart_required ? "\n\nListo. Cierra y vuelve a abrir TikSave para usar la versión nueva." : "\n\nYa tenías la última versión.") : "");
     out.classList.remove("hidden");
-    toast(r.ok ? "yt-dlp actualizado. Reinicia TikSave." : "No se pudo actualizar.", r.ok ? "ok" : "error");
+    toast(!r.ok ? "No se pudo actualizar." : r.restart_required ? "yt-dlp actualizado. Reinicia TikSave." : "yt-dlp ya está al día.", r.ok ? "ok" : "error");
   } catch (err) { toast(err.message, "error"); }
-  btn.disabled = false; btn.textContent = "Actualizar yt-dlp";
+  btn.disabled = false; btn.textContent = "Actualizar yt-dlp ahora";
 });
 
 // ---------- inicio ----------
@@ -952,6 +1027,7 @@ async function initHealth() {
 }
 (async function init() {
   try { await initHealth(); } catch { /* banner offline */ }
+  try { applyPrefs(await api("/api/settings")); } catch { /* se reintenta al abrir Ajustes */ }
   const opts = store.get("download-opts", null);
   if (opts) {
     const radio = $(`input[name="mode"][value="${opts.mode}"]`); if (radio) radio.checked = true;
@@ -961,3 +1037,4 @@ async function initHealth() {
   updateDownloadUi();
   refreshJobs();
 })();
+document.addEventListener("visibilitychange", () => { if (!document.hidden && unseenDone) { unseenDone = 0; syncJobs(lastJobs || []); } });

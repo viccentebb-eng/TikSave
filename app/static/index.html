@@ -93,6 +93,28 @@
             <label class="chip"><input type="checkbox" id="x-cover"><span>Portada (.jpg)</span></label>
             <label class="chip"><input type="checkbox" id="x-subs"><span>Subtítulos (.srt)</span></label>
           </div>
+          <div class="opts">
+            <label id="o-quality-wrap" class="opt">Calidad de video
+              <select id="o-quality">
+              <option value="best">La mejor disponible</option>
+              <option value="2160">4K · 2160p</option>
+              <option value="1440">2K · 1440p</option>
+              <option value="1080">Full HD · 1080p</option>
+              <option value="720">HD · 720p</option>
+              <option value="480">480p · ligero</option>
+              <option value="360">360p · muy ligero</option>
+              </select>
+            </label>
+            <label id="o-bitrate-wrap" class="opt hidden">Calidad del MP3
+              <select id="o-bitrate">
+              <option value="128">128 kbps · ligero</option>
+              <option value="192">192 kbps · recomendado</option>
+              <option value="256">256 kbps</option>
+              <option value="320">320 kbps · máxima</option>
+              </select>
+            </label>
+            <label id="o-sponsor-wrap" class="switch compact"><input type="checkbox" id="o-sponsor"><span>Quitar patrocinios <small>(YouTube · SponsorBlock)</small></span></label>
+          </div>
           <div class="row spread">
             <button id="kit" class="btn ghost" title="Texto + ficha Markdown, listo para pegar en Claude o ChatGPT"><svg class="ic"><use href="#i-sparkle"/></svg>Kit para IA</button>
             <button id="go" class="btn primary big" disabled><svg class="ic"><use href="#i-download"/></svg><span id="go-label">Descargar</span></button>
@@ -198,16 +220,68 @@
           <label class="switch"><input type="checkbox" id="s-site"><span>Organizar en carpetas por plataforma (TikTok, YouTube…)</span></label>
           <label class="switch"><input type="checkbox" id="s-other"><span>Permitir descargar de cualquier sitio público <small>(además de TikTok, YouTube, Instagram…; usa los extractores de yt-dlp y un modo genérico para videos sueltos y streams; no funciona con contenido con DRM ni con login)</small></span></label>
           <label class="switch"><input type="checkbox" id="s-h264"><span>Compatibilidad máxima: preferir H.264 <small>(abre en cualquier reproductor; algunos videos de TikTok bajan de 1080p a 576p)</small></span></label>
-          <div class="row"><button id="s-save" class="btn primary">Guardar ajustes</button></div>
+          <div class="row"><button id="s-save" class="btn primary">Guardar ajustes</button><span class="muted">Las opciones con casilla o lista se guardan solas.</span></div>
         </div>
         <div class="card">
-          <h2>Estado del sistema</h2>
-          <ul id="sys" class="sys"></ul>
+          <h2>Descargas</h2>
+          <div class="grid2">
+            <label class="field">Calidad de video por defecto
+              <select id="s-quality">
+              <option value="best">La mejor disponible</option>
+              <option value="2160">4K · 2160p</option>
+              <option value="1440">2K · 1440p</option>
+              <option value="1080">Full HD · 1080p</option>
+              <option value="720">HD · 720p</option>
+              <option value="480">480p · ligero</option>
+              <option value="360">360p · muy ligero</option>
+              </select>
+            </label>
+            <label class="field">Calidad del MP3 por defecto
+              <select id="s-bitrate">
+              <option value="128">128 kbps · ligero</option>
+              <option value="192">192 kbps · recomendado</option>
+              <option value="256">256 kbps</option>
+              <option value="320">320 kbps · máxima</option>
+              </select>
+            </label>
+            <label class="field">Descargas a la vez
+              <select id="s-parallel">
+                <option value="1">1 · conexión lenta</option><option value="2">2</option><option value="3">3 · recomendado</option>
+                <option value="4">4</option><option value="5">5</option><option value="6">6 · máximo</option>
+              </select>
+            </label>
+            <label class="field">Velocidad máxima por descarga
+              <select id="s-rate">
+                <option value="0">Sin límite</option><option value="512">500 KB/s</option><option value="1024">1 MB/s</option>
+                <option value="2048">2 MB/s</option><option value="5120">5 MB/s</option><option value="10240">10 MB/s</option>
+              </select>
+            </label>
+            <label class="field">Nombre de los archivos
+              <select id="s-template">
+                <option value="canal_titulo">Canal - Título [id]</option>
+                <option value="titulo">Título [id]</option>
+                <option value="fecha_titulo">2026-01-31 Título [id]</option>
+              </select>
+            </label>
+          </div>
+          <label class="switch"><input type="checkbox" id="s-sponsor"><span>Quitar patrocinios de YouTube por defecto <small>(SponsorBlock: corta los anuncios dentro del video que marcan otros usuarios)</small></span></label>
+          <label class="switch"><input type="checkbox" id="s-sound"><span>Sonido y aviso cuando termina una descarga</span></label>
+          <label class="switch"><input type="checkbox" id="s-autoupdate"><span>Actualizar yt-dlp automáticamente al abrir TikSave <small>(una vez al día: es lo que más evita que deje de descargar)</small></span></label>
+        </div>
+        <div class="card" id="diag-card">
+          <div class="card-head"><h2>Diagnóstico</h2><span id="diag-sum" class="diag-sum"></span></div>
+          <p class="muted">¿Algo no descarga? El diagnóstico revisa Internet, yt-dlp, FFmpeg, Deno, tu sesión del navegador y la carpeta, y hace una prueba real con YouTube. Si algo falla, te dice cómo arreglarlo.</p>
+          <ul id="diag" class="sys diag"></ul>
           <div class="row">
-            <button id="s-update" class="btn">Actualizar yt-dlp</button>
-            <span class="muted">TikTok cambia seguido; si algo deja de funcionar, actualiza primero.</span>
+            <button id="diag-run" class="btn primary">Ejecutar diagnóstico</button>
+            <button id="diag-copy" class="btn ghost" disabled><svg class="ic"><use href="#i-copy"/></svg>Copiar informe</button>
+            <button id="s-update" class="btn">Actualizar yt-dlp ahora</button>
           </div>
           <pre id="s-update-out" class="log hidden"></pre>
+          <details class="adv">
+            <summary>Componentes instalados</summary>
+            <ul id="sys" class="sys"></ul>
+          </details>
         </div>
         <p class="fine pad">TikSave <span id="ver"></span> · Todo corre en tu computadora (127.0.0.1). Úsalo solo con contenido que tengas derecho a guardar.</p>
       </section>

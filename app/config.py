@@ -30,6 +30,36 @@ class Settings(BaseModel):
     prefer_h264: bool = False
     cookies_browser: str = "auto"  # auto (por defecto) | "" = no usar | firefox, chrome, edge...
     allow_other_sites: bool = True  # descargar de cualquier sitio publico que yt-dlp entienda
+    video_quality: str = "best"  # best | 2160 | 1440 | 1080 | 720 | 480 | 360 (altura maxima)
+    audio_bitrate: int = 192  # kbps del MP3
+    max_concurrent: int = Field(default=3, ge=1, le=6)  # descargas a la vez
+    rate_limit_kb: int = Field(default=0, ge=0, le=1_000_000)  # KB/s por descarga; 0 = sin limite
+    filename_template: str = "canal_titulo"  # canal_titulo | titulo | fecha_titulo
+    sponsorblock: bool = False  # YouTube: quitar patrocinios/autopromocion
+    notify_sound: bool = True  # sonido y aviso al terminar
+    auto_update_ytdlp: bool = True  # buscar version nueva de yt-dlp al abrir (una vez al dia)
+
+    @field_validator("video_quality")
+    @classmethod
+    def _quality(cls, value: str) -> str:
+        value = str(value or "best").strip().lower().removesuffix("p")
+        if value not in ("best", "2160", "1440", "1080", "720", "480", "360"):
+            raise ValueError("Calidad inválida.")
+        return value
+
+    @field_validator("audio_bitrate")
+    @classmethod
+    def _bitrate(cls, value: int) -> int:
+        if int(value) not in (128, 192, 256, 320):
+            raise ValueError("Calidad de audio inválida (128, 192, 256 o 320 kbps).")
+        return int(value)
+
+    @field_validator("filename_template")
+    @classmethod
+    def _template(cls, value: str) -> str:
+        if value not in ("canal_titulo", "titulo", "fecha_titulo"):
+            raise ValueError("Formato de nombre inválido.")
+        return value
 
     @field_validator("cookies_browser")
     @classmethod

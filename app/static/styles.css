@@ -205,3 +205,17 @@ body.selecting .lib-card.sel .check { background:var(--accent2); border-color:va
 .ex-title { font-weight:650; font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ex-text { min-width:0; }
 .ex-foot { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:12px; flex-wrap:wrap; }
+
+/* opciones de descarga: calidad, MP3, patrocinios */
+.opts { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px 16px; margin-top:16px; align-items:end; }
+.opt { display:grid; gap:6px; font-size:13px; font-weight:650; color:var(--muted); }
+.opt select { padding:10px 12px; }
+.switch.compact { margin:0; padding:10px 0; }
+/* diagnostico */
+.diag li { align-items:flex-start; }
+.diag .fix { display:block; margin-top:2px; color:var(--warn); font-size:13px; }
+.diag-sum { font-weight:700; font-size:13px; }
+.diag-sum.ok { color:var(--ok); } .diag-sum.warn { color:var(--warn); } .diag-sum.bad { color:var(--bad); }
+.dot.spin { background:var(--muted); animation:pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity:.3; } }
+.toast .toast-act { margin-left:12px; background:none; border:1px solid currentColor; color:inherit; border-radius:8px; padding:2px 10px; font-weight:650; }

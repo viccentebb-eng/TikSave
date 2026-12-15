@@ -118,7 +118,31 @@ def test_unreadable_browser_cookies_give_clear_message(tmp_path, monkeypatch, se
     c = client(tmp_path, monkeypatch)
     c.put("/api/settings", json={"cookies_browser": "firefox"})
     st = wait(c, c.post("/api/download", json={"url": base + "/secret.mp4", "mode": "video"}).json()["id"])
-    assert st["status"] == "error" and "cookies" in st["error"].lower()
+    # No leer las cookies ya no detiene la descarga: se intenta sin sesion y se avisa por que.
+    assert st["status"] == "error" and "sesión" in st["error"].lower()
+    assert any("cookies" in w.lower() for w in st["warnings"]), st["warnings"]
+
+
+def test_auto_cookies_pick_the_browser_that_has_the_site_session(tmp_path, monkeypatch, secret_site):
+    base, seen = secret_site
+    monkeypatch.setenv("HOME", str(tmp_path / "home_dir"))
+    fake_firefox_profile(tmp_path / "home_dir", "127.0.0.1")
+    cookies_mod.clear_cache()
+    c = client(tmp_path, monkeypatch)
+    assert c.get("/api/settings").json()["cookies_browser"] == "auto"
+    st = wait(c, c.post("/api/download", json={"url": base + "/secret.mp4", "mode": "video"}).json()["id"])
+    assert st["status"] == "done", st
+    assert not list((tmp_path / "home" / "tmp").glob("*.txt"))  # el archivo temporal de cookies se borra
+
+
+def test_cookie_subset_only_keeps_the_site_domains():
+    jar = cookies_mod.jar_from_items([
+        {"name": "a", "value": "1", "domain": ".youtube.com"}, {"name": "b", "value": "2", "domain": ".bank.com"},
+        {"name": "c", "value": "3", "domain": "m.tiktok.com"}])
+    sub = cookies_mod.jar_subset(jar, cookies_mod.domains_for("https://youtu.be/abc"))
+    assert {c.name for c in sub} == {"a"}
+    assert cookies_mod.base_domain("www.sat.gob.mx") == "sat.gob.mx"
+    assert cookies_mod.base_domain("127.0.0.1") == "127.0.0.1"
 
 
 # ------------------------------------------------------------------ grabador

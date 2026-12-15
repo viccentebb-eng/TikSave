@@ -499,7 +499,7 @@ class CaptureService:
 
         jar = None
         try:
-            jar = jar_for_setting(self.settings.value.cookies_browser) if self.settings.value.cookies_browser else None
+            jar = jar_for_setting(self.settings.value.cookies_browser, url) if self.settings.value.cookies_browser else None
         except (RuntimeError, ValueError) as exc:
             warnings.append(str(exc))
         page_cookies = cookies_for_url(jar, url) if jar is not None else []

@@ -31,6 +31,9 @@ class DownloadRequest(BaseModel):
     referer: str | None = Field(default=None, max_length=2000)  # pagina donde se vio el video (CDNs lo exigen)
     title: str | None = Field(default=None, max_length=300)  # titulo de la pagina, para nombrar archivos sueltos
     cookies: list[CookieItem] | None = Field(default=None, max_length=600)  # sesion del navegador (solo para este trabajo)
+    quality: str | None = Field(default=None, max_length=8)  # None = la de Ajustes
+    audio_bitrate: int | None = None
+    sponsorblock: bool | None = None
 
 
 class TrimRequest(BaseModel):
@@ -47,6 +50,9 @@ class BatchRequest(BaseModel):
     cover: bool = False
     notes: bool = False
     subs: bool = False
+    quality: str | None = Field(default=None, max_length=8)
+    audio_bitrate: int | None = None
+    sponsorblock: bool | None = None
 
 
 class ExpandRequest(BaseModel):
@@ -79,6 +85,14 @@ class SettingsUpdate(BaseModel):
     prefer_h264: bool | None = None
     allow_other_sites: bool | None = None
     cookies_browser: str | None = None
+    video_quality: str | None = None
+    audio_bitrate: int | None = None
+    max_concurrent: int | None = None
+    rate_limit_kb: int | None = None
+    filename_template: str | None = None
+    sponsorblock: bool | None = None
+    notify_sound: bool | None = None
+    auto_update_ytdlp: bool | None = None
 
 
 class PathsRequest(BaseModel):

@@ -100,12 +100,18 @@ async def tiksave_status() -> dict:
 
 @server.tool(description="Descarga un video o su audio. mode: video | mp3 | audio | transcript | cover. "
                          "Extras: transcript (.txt), notes (ficha Markdown para IA), cover (.jpg), subs (.srt). "
-                         "start/end en segundos para bajar solo un tramo. Devuelve el trabajo; espera con tiksave_wait.")
+                         "start/end en segundos para bajar solo un tramo. quality: best|2160|1440|1080|720|480|360 "
+                         "(altura máxima). audio_bitrate: 128|192|256|320 (MP3). sponsorblock: quitar patrocinios "
+                         "(YouTube). Devuelve el trabajo; espera con tiksave_wait.")
 async def tiksave_download(url: str, mode: str = "video", transcript: bool = False, notes: bool = False,
                            cover: bool = False, subs: bool = False, start: float | None = None,
-                           end: float | None = None) -> dict:
+                           end: float | None = None, quality: str | None = None, audio_bitrate: int | None = None,
+                           sponsorblock: bool | None = None) -> dict:
     body: dict[str, Any] = {"url": url, "mode": mode, "transcript": transcript, "notes": notes, "cover": cover,
                             "subs": subs}
+    for key, value in (("quality", quality), ("audio_bitrate", audio_bitrate), ("sponsorblock", sponsorblock)):
+        if value is not None:
+            body[key] = value
     if start is not None:
         body["start"] = start
     if end is not None:

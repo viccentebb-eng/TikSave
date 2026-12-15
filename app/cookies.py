@@ -6,6 +6,7 @@ en el historial ni en los ajustes."""
 from __future__ import annotations
 
 import http.cookiejar
+import ipaddress
 import os
 import time
 from pathlib import Path
@@ -14,8 +15,17 @@ from urllib.parse import urlparse
 from yt_dlp.cookies import YoutubeDLCookieJar, extract_cookies_from_browser
 
 BROWSERS = ("firefox", "chrome", "edge", "brave", "chromium", "opera", "vivaldi", "safari")
-# Orden en que se prueban cuando la opcion es "auto": el primero con sesion legible gana.
-AUTO_ORDER = ("chrome", "edge", "firefox", "brave", "opera", "vivaldi")
+# Navegadores que se revisan en modo "auto". Gana el que tenga MAS cookies del sitio que se descarga (no el primero):
+# en Windows, Chrome/Edge cifran sus cookies (App-Bound) y suelen no poder leerse; Firefox casi siempre se puede.
+AUTO_ORDER = ("firefox", "chrome", "edge", "brave", "opera", "vivaldi")
+# Dominios que comparten sesion: se buscan cookies de todos los del grupo.
+DOMAIN_GROUPS = (
+    {"youtube.com", "youtu.be"},
+    {"x.com", "twitter.com"},
+    {"facebook.com", "fb.watch", "fb.com"},
+    {"instagram.com"},
+    {"tiktok.com"},
+)
 _auto: dict[str, object] = {"at": 0.0, "name": None}
 MAX_COOKIES = 600
 _cache: dict[str, tuple[float, YoutubeDLCookieJar]] = {}
@@ -81,12 +91,86 @@ def auto_browser(ttl: float = 300.0) -> str | None:
     return found
 
 
-def jar_for_setting(setting: str) -> YoutubeDLCookieJar | None:
+def jar_for_setting(setting: str, url: str | None = None) -> YoutubeDLCookieJar | None:
     """Cookies segun el ajuste. 'auto' nunca falla: si no hay sesion disponible devuelve None."""
     if setting == "auto":
+        if url:
+            return session_jar("auto", url)[0]
         name = auto_browser()
         return browser_jar(name) if name else None
     return browser_jar(setting)
+
+
+def base_domain(host: str) -> str:
+    """'www.m.youtube.com' -> 'youtube.com'; 'sitio.gob.mx' -> 'sitio.gob.mx'; IPs se quedan igual."""
+    host = (host or "").strip(".").lower()
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        pass
+    labels = host.split(".")
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in ("co", "com", "org", "gob", "gov", "edu", "net", "ac"):
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+def domains_for(*urls: str | None) -> set[str]:
+    found: set[str] = set()
+    for url in urls:
+        host = urlparse(url or "").hostname
+        if host:
+            found.add(base_domain(host))
+    for group in DOMAIN_GROUPS:
+        if found & group:
+            found |= group
+    return found
+
+
+def jar_subset(jar: http.cookiejar.CookieJar, domains: set[str]) -> YoutubeDLCookieJar:
+    """Solo las cookies de esos dominios: nunca se pasa la sesion completa del navegador."""
+    out = YoutubeDLCookieJar()
+    for c in jar:
+        if base_domain(c.domain) in domains:
+            out.set_cookie(c)
+    return out
+
+
+def session_jar(setting: str, *urls: str | None) -> tuple[YoutubeDLCookieJar | None, str | None, str | None]:
+    """Cookies del navegador para estas URLs -> (jar, navegador, aviso). Nunca lanza error.
+
+    "auto": revisa todos los navegadores y usa el que tenga mas cookies de ese sitio (sin cookies -> se baja sin
+    sesion). Navegador concreto: si no se puede leer, se baja sin sesion y se devuelve un aviso."""
+    setting = (setting or "").strip().lower()
+    if not setting:
+        return None, None, None
+    domains = domains_for(*urls)
+    names = AUTO_ORDER if setting == "auto" else (setting,)
+    best: tuple[YoutubeDLCookieJar | None, str | None] = (None, None)
+    best_count, warning = 0, None
+    for name in names:
+        try:
+            jar = browser_jar(name, ttl=300.0)
+        except (RuntimeError, ValueError) as exc:
+            if setting != "auto":
+                warning = f"{exc}. Se descargó sin tu sesión."
+            continue
+        sub = jar_subset(jar, domains) if jar is not None else None
+        count = len(sub) if sub is not None else 0
+        if count > best_count:
+            best, best_count = (sub, name), count
+    return best[0], best[1], warning
+
+
+def save_jar(jar: YoutubeDLCookieJar, directory: Path, name: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{name}.cookies.txt"
+    jar.save(str(path), ignore_discard=True, ignore_expires=True)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return path
 
 
 def clear_cache() -> None:

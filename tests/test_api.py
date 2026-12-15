@@ -45,7 +45,7 @@ def test_rejects_foreign_host_and_origin(env):
 def test_batch_download_validation(env, monkeypatch):
     c, api, _ = env
     c.put("/api/settings", json={"allow_other_sites": False})
-    monkeypatch.setattr(api.state.downloader.pool, "submit", lambda *a, **k: None)  # no descargar de verdad
+    monkeypatch.setattr(api.state.downloader.dl_pool, "submit", lambda *a, **k: None)  # no descargar de verdad
     r = c.post("/api/download/batch", json={"urls": ["https://www.tiktok.com/@a/video/1", "https://www.tiktok.com/@a/video/1",
                                                       "https://evil.com/x", "  "], "mode": "mp3", "transcript": True})
     assert r.status_code == 202
@@ -58,7 +58,7 @@ def test_batch_download_validation(env, monkeypatch):
 
 def test_cancel_queued_and_retry(env, monkeypatch):
     c, api, _ = env
-    monkeypatch.setattr(api.state.downloader.pool, "submit", lambda *a, **k: None)
+    monkeypatch.setattr(api.state.downloader.dl_pool, "submit", lambda *a, **k: None)
     job = c.post("/api/download", json={"url": "https://www.tiktok.com/@a/video/1", "mode": "video", "notes": True}).json()
     assert c.post(f"/api/jobs/{job['id']}/cancel").status_code == 200
     assert c.get(f"/api/jobs/{job['id']}").json()["status"] == "cancelled"
@@ -170,7 +170,7 @@ def test_friendly_error_does_not_blame_region_for_format_errors():
 
 def test_duplicate_download_reuses_active_job(env, monkeypatch):
     c, api, _ = env
-    monkeypatch.setattr(api.state.downloader.pool, "submit", lambda *a, **k: None)
+    monkeypatch.setattr(api.state.downloader.dl_pool, "submit", lambda *a, **k: None)
     url = "https://cdn.otro.com/clase_720.mp4"
     body = {"url": url, "mode": "video", "referer": "https://otro.com/clase"}
     first = c.post("/api/download", json=body).json()

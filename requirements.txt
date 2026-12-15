@@ -14,3 +14,4 @@ python-multipart>=0.0.20
 # Ventana propia de Windows (usa Edge WebView2) y servidor MCP para Claude.
 pywebview>=5.0
 mcp>=2.0
+deno>=2.4  # interprete JavaScript que YouTube exige (yt-dlp lo usa solo)
